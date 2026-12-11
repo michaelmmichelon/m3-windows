@@ -1,6 +1,6 @@
 # M3 Windows
 
-> **Versão 0.3.** Validada instalando o Windows 11 25H2 Home (pt-BR) do zero numa VM. Ainda não testada em PC físico.
+> **Versão 0.4.** Validada instalando o Windows 11 25H2 Home (pt-BR) do zero numa VM. Ainda não testada em PC físico.
 
 Windows 11 **oficial** com instalação automática e otimização para **desempenho**: jogos, gravação e dia a dia, sem bloatware, propaganda nem IA empurrada.
 
@@ -24,7 +24,7 @@ Por isso tudo funciona: anti-cheat (Valorant, CoD, FACEIT), drivers, Game Pass, 
 | Energia | Desktop: plano **Desempenho Máximo**. Notebook: **Melhor desempenho na tomada**, Equilibrado na bateria |
 | Jogos | Modo de Jogo, agendamento de GPU por hardware, otimização de jogos em janela, sem gravação em segundo plano da Game Bar, sem aceleração do mouse |
 | Inicialização | Programas de inicialização sem o atraso de ~10 s do Windows |
-| Windows Update | Continua automático, mas **não reinicia sozinho** com você logado |
+| Windows Update | Continua automático, mas **não reinicia sozinho** com você logado. A versão fica **travada** (ex.: 25H2): as atualizações de segurança chegam todo mês, a atualização anual só quando você quiser (veja abaixo) |
 | Visual | Tema escuro, destaque ciano M3 `#12C0EC`, papel de parede e tela de bloqueio M3 |
 | Praticidade | Extensões de arquivo visíveis, Explorador abre em "Este Computador", menu de contexto clássico, "Finalizar tarefa" no clique direito da barra |
 | Iniciar e barra | Sem atalhos patrocinados (WhatsApp, LinkedIn, Adobe Express, Outlook). Fixados do M3: Explorador, Edge, Loja, Configurações, Xbox, Terminal, Fotos, Calculadora, Bloco de Notas, Paint e Ferramenta de Captura; na barra, Explorador, Edge, Loja, Xbox e Terminal (instalação do zero) |
@@ -36,6 +36,19 @@ Por isso tudo funciona: anti-cheat (Valorant, CoD, FACEIT), drivers, Game Pass, 
 **Opcional (perguntado na preparação):**
 - Remover o OneDrive.
 - Desligar a **Integridade de Memória (VBS/HVCI)**: costuma dar alguns % de FPS em certos jogos, mas tira uma camada de proteção contra drivers maliciosos. Padrão: **ligada**.
+- Travar a versão do Windows. Padrão: **travada**.
+
+### Versão travada: como ir para a próxima
+
+A atualização anual do Windows (ex.: 25H2 → 26H2) é a que mais traz surpresas: driver que quebra, configuração que volta. Por isso o M3 trava a versão instalada pela política oficial do Windows Update (`TargetReleaseVersionInfo`). Correções de segurança continuam chegando normalmente.
+
+Quando quiser a versão nova, rode como administrador (troque `26H2` pela versão desejada) e procure atualizações:
+
+```bash
+reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate /v TargetReleaseVersionInfo /t REG_SZ /d 26H2 /f
+```
+
+Depois da atualização, o M3 se reaplica sozinho e a trava passa para a versão nova.
 
 ## Instalar do zero
 
@@ -62,18 +75,22 @@ Na VM não tem pendrive: o M3 vai numa **ISO pequena** (0,5 MB) que entra como *
 powershell -ExecutionPolicy Bypass -File .\gerar-pendrive.ps1 -Destino .\saida\m3-windows-vm.iso
 ```
 
-No **Proxmox**:
+No **Proxmox**, com **VirtIO** (disco e rede paravirtualizados: bem mais rápidos e com menos CPU no host). Baixe a ISO [virtio-win](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso) e envie ao Proxmox junto com as outras (storage → ISO Images → Upload).
 
 | Aba | Configuração |
 |---|---|
-| OS | ISO do Windows 11 pt-BR, tipo **Microsoft Windows 11/2022/2025** |
-| System | Máquina **q35**, BIOS **OVMF (UEFI)**, EFI Storage com "Pre-Enroll keys", **Add TPM** v2.0 |
-| Disks | **SATA**, 64 GB (VirtIO SCSI exige carregar o driver do virtio-win na instalação) |
+| OS | ISO do Windows 11 pt-BR, tipo **Microsoft Windows 11/2022/2025**, marque **"Add additional drive for VirtIO drivers"** e escolha a ISO virtio-win |
+| System | Máquina **q35**, BIOS **OVMF (UEFI)**, EFI Storage com "Pre-Enroll keys", **Add TPM** v2.0, SCSI Controller **VirtIO SCSI single**, marque **Qemu Agent** |
+| Disks | Barramento **SCSI**, 64 GB, marque **Discard**, **IO thread** e **SSD emulation** |
 | CPU | Tipo **host**, 4 núcleos |
 | Memory | 8 GB |
-| Network | **Intel E1000E** (funciona sem driver) |
+| Network | **VirtIO (paravirtualized)** |
 
-Depois de criar: Hardware → Add → **CD/DVD Drive** → a `m3-windows-vm.iso`. Inicie, aperte uma tecla em "Press any key to boot from CD" e siga como no PC. Envie a ISO ao Proxmox pelo painel: storage → ISO Images → Upload.
+Depois de criar: Hardware → Add → **CD/DVD Drive** → a `m3-windows-vm.iso`. Inicie, aperte uma tecla em "Press any key to boot from CD" e siga como no PC.
+
+O M3 acha a ISO virtio-win sozinho: carrega os drivers de disco e rede antes da escolha do disco (o disco aparece direto, sem "Carregar driver") e, na instalação, coloca todos os drivers VirtIO e o **QEMU Guest Agent** (o Proxmox passa a mostrar o IP da VM e desligá-la direito). Depois de instalar, remova os CDs.
+
+Sem a ISO virtio-win, use disco **SATA** e rede **Intel E1000E**, que funcionam sem driver (mais lentos).
 
 ## Medir o desempenho (antes × depois)
 
@@ -181,6 +198,12 @@ wsl -d archlinux -u root -- bash /mnt/c/PROJETOS/m3-windows/ferramentas/testar-v
 ```
 
 Aperte uma tecla quando aparecer "Press any key to boot from CD". A tela fica na janela do WSLg (ou no VNC `localhost:5901`).
+
+Para testar como no Proxmox com VirtIO, passe a ISO do M3 como 2º argumento e a virtio-win na variável `VIRTIO` (disco VirtIO SCSI, rede VirtIO e o canal do Guest Agent em `/var/tmp/m3win-vm/qga.sock`):
+
+```bash
+wsl -d archlinux -u root -- env VIRTIO=/mnt/d/caminho/virtio-win.iso bash /mnt/c/PROJETOS/m3-windows/ferramentas/testar-vm.sh "/mnt/d/caminho/Win11.iso" /mnt/c/PROJETOS/m3-windows/saida/m3-windows-vm.iso
+```
 
 > Na VM dentro do WSL (virtualização aninhada) o QEMU às vezes pausa com `KVM: entry failed, hardware error 0x0` num reinício. Isso é limitação do ambiente de teste, não do M3. Para continuar: `echo system_reset | socat - UNIX-CONNECT:/var/tmp/m3win-vm/monitor.sock`.
 

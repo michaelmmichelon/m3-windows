@@ -6,6 +6,7 @@
 #   1) Gere o pendrive numa pasta:   powershell -File gerar-pendrive.ps1 -Destino saida\pendrive
 #   2) wsl -d archlinux -u root -- bash /mnt/c/PROJETOS/m3-windows/ferramentas/testar-vm.sh "/mnt/d/.../Win11_25H2_BrazilianPortuguese_x64.iso"
 #      ... testar-vm.sh "<ISO do Windows>" /mnt/c/PROJETOS/m3-windows/saida/m3-windows-vm.iso    # como no Proxmox (2º CD)
+#      ... env VIRTIO=/mnt/d/.../virtio-win.iso bash testar-vm.sh "<ISO do Windows>" <ISO do M3>  # Proxmox com VirtIO
 #      wsl -d archlinux -u root -- bash /mnt/c/PROJETOS/m3-windows/ferramentas/testar-vm.sh disco   # já instalado
 #      wsl -d archlinux -u root -- bash /mnt/c/PROJETOS/m3-windows/ferramentas/testar-vm.sh zerar   # apaga a VM
 #
@@ -54,6 +55,28 @@ if [[ ${1:-} != disco ]]; then
     fi
 fi
 
+# Modo Proxmox com VirtIO: VIRTIO=/mnt/d/.../virtio-win.iso testar-vm.sh ...
+# Disco VirtIO SCSI, rede VirtIO, balão de memória e canal do QEMU Guest Agent ($VM/qga.sock).
+# O modo fica gravado na VM, para o "disco" seguir com os mesmos dispositivos.
+if [[ -n ${VIRTIO:-} ]]; then
+    [[ -f $VIRTIO ]] || { echo "ISO virtio-win não encontrada: $VIRTIO"; exit 1; }
+    touch "$VM/modo-virtio"
+    MIDIA+=(-drive "file=$VIRTIO,media=cdrom,readonly=on,if=none,id=cdvirtio" -device ide-cd,drive=cdvirtio,bus=ide.3)
+fi
+if [[ -f $VM/modo-virtio ]]; then
+    DISCO=(-device virtio-scsi-pci,id=scsi0 -drive file="$VM/disco.qcow2",if=none,id=hd,format=qcow2,discard=unmap
+           -device scsi-hd,drive=hd,bus=scsi0.0,bootindex=1)
+    REDE=(-nic user,model=virtio-net-pci)
+    EXTRA=(-device virtio-balloon-pci -device virtio-serial-pci
+           -chardev socket,path="$VM/qga.sock",server=on,wait=off,id=qga0
+           -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0)
+    rm -f "$VM/qga.sock"
+else
+    DISCO=(-drive file="$VM/disco.qcow2",if=none,id=hd,format=qcow2,discard=unmap -device ide-hd,drive=hd,bus=ide.0,bootindex=1)
+    REDE=(-nic user,model=e1000e)
+    EXTRA=()
+fi
+
 if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
     TELA=(-display gtk,zoom-to-fit=on)
 else
@@ -71,9 +94,9 @@ exec qemu-system-x86_64 \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF/OVMF_CODE.secboot.4m.fd" \
     -drive if=pflash,format=raw,file="$VM/OVMF_VARS.fd" \
     -chardev socket,id=chrtpm,path="$VM/tpm/sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-    -drive file="$VM/disco.qcow2",if=none,id=hd,format=qcow2,discard=unmap -device ide-hd,drive=hd,bus=ide.0,bootindex=1 \
+    "${DISCO[@]}" \
     -device qemu-xhci -device usb-tablet \
     "${MIDIA[@]}" \
-    -nic user,model=e1000e \
+    "${REDE[@]}" "${EXTRA[@]}" \
     -vga std "${TELA[@]}" \
     -monitor unix:"$VM/monitor.sock",server,nowait

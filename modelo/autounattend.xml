@@ -23,6 +23,34 @@
       <UserData>
         <AcceptEula>true</AcceptEula>
       </UserData>
+      <RunSynchronous>
+        <!-- VM com disco/rede VirtIO (Proxmox, KVM): se a ISO virtio-win estiver num CD, carrega
+             os drivers de disco e rede antes da escolha do disco e guarda uma cópia em X:\M3virtio,
+             que a fase offlineServicing coloca no Windows instalado (sem isso o 1º boot dá
+             INACCESSIBLE_BOOT_DEVICE). Sem a ISO, a pasta fica vazia e nada muda. -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Path>cmd.exe /c "mkdir X:\M3virtio"</Path>
+          <Description>Pasta dos drivers VirtIO</Description>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>cmd.exe /c "for %d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %d:\vioscsi\w11\amd64\vioscsi.inf (drvload %d:\vioscsi\w11\amd64\vioscsi.inf &amp; drvload %d:\viostor\w11\amd64\viostor.inf &amp; drvload %d:\NetKVM\w11\amd64\netkvm.inf &amp; for %p in (vioscsi viostor NetKVM Balloon vioserial vioinput viorng pvpanic fwcfg) do @xcopy /e /i /y /q %d:\%p\w11\amd64 X:\M3virtio\%p)"</Path>
+          <Description>Drivers VirtIO (VM)</Description>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+
+  <!-- Logo depois de copiar a imagem: coloca no Windows instalado os drivers VirtIO guardados
+       acima (pasta vazia fora de VM: nada a fazer) -->
+  <settings pass="offlineServicing">
+    <component name="Microsoft-Windows-PnpCustomizationsNonWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <DriverPaths>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="1">
+          <Path>X:\M3virtio</Path>
+        </PathAndCredentials>
+      </DriverPaths>
     </component>
   </settings>
 

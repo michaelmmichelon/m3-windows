@@ -23,6 +23,7 @@ param(
     [string]$NomePC,
     [Nullable[bool]]$RemoverOneDrive,
     [Nullable[bool]]$DesligarIntegridadeMemoria,
+    [Nullable[bool]]$TravarVersao,
     [SecureString]$Senha,
     [string]$Apps,                     # números do catálogo (ex.: "1,2,6"), "padrao" ou "nenhum"
     [Nullable[bool]]$DriverVideo
@@ -142,6 +143,11 @@ if ($null -eq $DesligarIntegridadeMemoria) {
     Write-Host '    mas tira uma camada de proteção contra drivers maliciosos.'
     $DesligarIntegridadeMemoria = Perguntar-SimNao 'Desligar a Integridade de Memória?' $false
 }
+if ($null -eq $TravarVersao) {
+    Write-Host '    Travar a versão: as atualizações de segurança continuam todo mês, mas a'
+    Write-Host '    atualização anual do Windows (ex.: 25H2 -> 26H2) só vem quando você quiser.'
+    $TravarVersao = Perguntar-SimNao 'Travar a versão do Windows?' $true
+}
 
 # Apps instalados pelo winget no login depois do primeiro reinício
 $Catalogo = @(Get-Content (Join-Path $Raiz 'm3\apps-catalogo.txt') -Encoding UTF8 |
@@ -185,7 +191,8 @@ Copy-Item (Join-Path $Raiz 'm3\*') $PastaM3 -Force
 $config = [ordered]@{
     RemoverOneDrive            = [bool]$RemoverOneDrive
     DesligarIntegridadeMemoria = [bool]$DesligarIntegridadeMemoria
-    Apps                       = @($AppsIds)
+    TravarVersao               = [bool]$TravarVersao
+    Apps                      = @($AppsIds)
     DriverVideo                = [bool]$DriverVideo
 } | ConvertTo-Json
 Gravar (Join-Path $PastaM3 'config.json') $config $false
@@ -208,6 +215,8 @@ if ($ArquivoIso) {
     Write-Host "    ISO do M3: $ArquivoIso ($([math]::Round((Get-Item $ArquivoIso).Length / 1MB, 1)) MB)"
     Write-Host '    Na VM: ISO do Windows no 1º CD e esta ISO num 2º CD. Inicie pela ISO do Windows;'
     Write-Host '    você só escolhe a edição e o disco; o resto é automático.'
+    Write-Host '    Proxmox com disco/rede VirtIO: coloque também a ISO virtio-win num CD; os drivers'
+    Write-Host '    e o QEMU Guest Agent são instalados sozinhos.'
     Write-Host '    Atenção: a senha fica nesta ISO (codificada, não criptografada). Apague-a depois.' -ForegroundColor Yellow
     return
 }

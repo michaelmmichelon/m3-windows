@@ -11,6 +11,8 @@
       - contas novas recebem as configurações do M3 no primeiro login (Active Setup);
       - depois de uma atualização grande do Windows (ex.: 25H2 -> 26H2), a tarefa
         "\M3\M3 Windows - reaplicar" aplica o M3 de novo no boot seguinte.
+    A versão do Windows fica travada (opção TravarVersao, padrão ligada): a atualização
+    anual só chega quando você quiser. Ao reaplicar depois dela, a trava passa para a nova.
     Os arquivos ficam em C:\ProgramData\M3Windows.
 
     Mantém LIGADOS: Windows Defender, Windows Update, proteções do kernel e o firewall.
@@ -30,7 +32,7 @@ param(
     [switch]$Verificar
 )
 
-$Versao = '0.3.0'
+$Versao = '0.4.0'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $Base = Join-Path $env:ProgramData 'M3Windows'          # onde o M3 fica instalado
@@ -56,7 +58,7 @@ function Set-Reg {
 }
 
 function Ler-Opcoes {
-    $o = [ordered]@{ RemoverOneDrive = $false; DesligarIntegridadeMemoria = $false }
+    $o = [ordered]@{ RemoverOneDrive = $false; DesligarIntegridadeMemoria = $false; TravarVersao = $true }
     if (Test-Path $Config) {
         try {
             $lido = Get-Content $Config -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -285,6 +287,20 @@ function Aplicar-Computador($Opcoes) {
     Etapa 'Windows Update sem reinício surpresa'
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoRebootWithLoggedOnUsers' 1
     Info 'Atualizações continuam automáticas; o reinício fica com você.'
+    # Trava na versão atual (ex.: 25H2): as atualizações mensais de segurança continuam, mas a
+    # atualização anual (25H2 -> 26H2) só vem quando você quiser
+    $WU = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $versaoWin = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+    if ($Opcoes.TravarVersao -and $versaoWin) {
+        $produto = if ([int]$BuildWindows -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+        Set-Reg $WU 'ProductVersion' $produto 'String'
+        Set-Reg $WU 'TargetReleaseVersion' 1
+        Set-Reg $WU 'TargetReleaseVersionInfo' $versaoWin 'String'
+        Info "Versão travada em $produto $versaoWin (segurança continua chegando todo mês)."
+    } else {
+        Remove-ItemProperty -Path $WU -Name 'ProductVersion', 'TargetReleaseVersion', 'TargetReleaseVersionInfo' -ErrorAction SilentlyContinue
+        Info 'Versão do Windows livre: a atualização anual chega pelo Windows Update.'
+    }
 
     # ---------------------------------------------------------- visual do PC
     Etapa 'Papel de parede e tela de bloqueio M3'
@@ -308,6 +324,32 @@ function Aplicar-Computador($Opcoes) {
     Set-Reg 'HKLM:\SOFTWARE\M3Windows' 'Versao' $Versao 'String'
     Set-Reg 'HKLM:\SOFTWARE\M3Windows' 'Aplicado' (Get-Date -Format 's') 'String'
     Set-Reg 'HKLM:\SOFTWARE\M3Windows' 'BuildWindows' $BuildWindows 'String'
+}
+
+# =================================================================== VM (Proxmox / KVM)
+# Os drivers VirtIO de disco, rede, memória etc. já entram na instalação (autounattend). Aqui
+# entram os serviços da ISO virtio-win: o QEMU Guest Agent (o Proxmox mostra o IP e desliga a
+# VM direito) e o serviço do balão de memória. MSI não instala na fase specialize, por isso é aqui.
+function Instalar-VirtIO {
+    $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+    if ("$($pc.Manufacturer) $($pc.Model)" -notmatch 'QEMU|KVM|Standard PC') { return }
+    if ((Get-Service 'QEMU-GA' -ErrorAction SilentlyContinue) -and (Get-Service 'BalloonService' -ErrorAction SilentlyContinue)) { return }
+    $msi = Get-PSDrive -PSProvider FileSystem | ForEach-Object { "$($_.Root)virtio-win-gt-x64.msi" } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    Etapa 'VM: drivers VirtIO e QEMU Guest Agent'
+    if (-not $msi) {
+        Info 'Para o Guest Agent, coloque a ISO virtio-win num CD da VM e rode o M3 de novo.'
+        return
+    }
+    $pacotes = @($msi) + @(Get-ChildItem (Join-Path (Split-Path $msi) 'guest-agent') -Filter '*x86_64.msi' -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    foreach ($m in $pacotes) {
+        $p = Start-Process msiexec.exe -ArgumentList "/i `"$m`" /qn /norestart" -PassThru
+        if (-not $p.WaitForExit(600000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Aviso "$(Split-Path $m -Leaf): não terminou em 10 minutos."
+        } elseif ($p.ExitCode -in 0, 3010) { Info "$(Split-Path $m -Leaf): instalado." }
+        else { Aviso "$(Split-Path $m -Leaf): saiu com código $($p.ExitCode)." }
+    }
 }
 
 # =================================================================== MANTER O M3
@@ -448,6 +490,8 @@ if (-not (Test-Path $Config) -and -not $PrimeiraVez) {
     Write-Host '    mas tira uma camada de proteção contra drivers maliciosos.'
     $r = Read-Host '    Desligar a Integridade de Memória? [s/N]'
     $Opcoes.DesligarIntegridadeMemoria = $r -match '^[sS]'
+    $r = Read-Host '    Travar a versão do Windows (atualização anual só quando você quiser)? [S/n]'
+    $Opcoes.TravarVersao = $r -notmatch '^[nN]'
 }
 
 if (-not $PrimeiraVez) {
@@ -461,6 +505,7 @@ if (-not $PrimeiraVez) {
 }
 
 Aplicar-Computador $Opcoes
+Instalar-VirtIO
 Aplicar-Usuario $Opcoes
 Instalar-Manutencao $Opcoes
 # Conta de referência para o Iniciar das contas novas (quem instalou/aplicou o M3)
